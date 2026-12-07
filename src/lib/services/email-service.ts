@@ -1,9 +1,11 @@
 import { prisma } from "../db";
-import { NotFoundError, ValidationError } from "../errors";
+import { ForbiddenRecipientError, NotFoundError, ValidationError } from "../errors";
 import { safeJsonParse } from "../utils";
 import { generatePersonalizedEmail } from "../ai/provider";
 import { calculateFounderMatch, hydrateStartupForMatching } from "../matching";
 import { sendTestOnlyEmail } from "../email-sender";
+import { getRuntimeConfig, maskEmail } from "../env";
+import { isDeliveryAwareStatus, type EditableEmailDraftStatusValue } from "../status";
 import type { EmailToneValue } from "../validation";
 
 export async function generateEmailForFounder(params: {
@@ -106,7 +108,7 @@ export async function saveEmailDraftForFounder(params: {
   subject: string;
   body: string;
   tone: EmailToneValue;
-  status: "DRAFT" | "READY_FOR_REVIEW" | "TEST_SENT";
+  status: EditableEmailDraftStatusValue;
   providerUsed: string;
   modelUsed?: string | null;
   evidenceUsed: string[];
@@ -188,8 +190,7 @@ export async function saveEmailDraftForFounder(params: {
     },
   });
 
-  const targetOutreachStatus =
-    params.status === "READY_FOR_REVIEW" ? "READY_FOR_REVIEW" : "DRAFT";
+  const targetOutreachStatus = params.status;
 
   if (!existingOutreach) {
     const outreach = await prisma.outreach.create({
@@ -213,7 +214,7 @@ export async function saveEmailDraftForFounder(params: {
       where: { id: existingOutreach.id },
       data: {
         emailDraftId: saved.id,
-        ...(existingOutreach.status === "DRAFT" || existingOutreach.status === "READY_FOR_REVIEW"
+        ...(isDeliveryAwareStatus(existingOutreach.status)
           ? { status: targetOutreachStatus }
           : {}),
       },
@@ -273,10 +274,27 @@ export async function listEmailDrafts() {
   }));
 }
 
+export interface SendTestEmailForDraftResult {
+  deliveryMode: "RESEND_TEST" | "SIMULATED_PREVIEW";
+  /** Saved draft/outreach status after a successful delivery attempt. */
+  status: "PREVIEW_RECORDED" | "TEST_SENT";
+  recipientMasked: string;
+  sentAt: string;
+  messageId: string | null;
+  notice: string;
+}
+
 export async function sendTestEmailForDraft(params: {
   draftId: string;
-  recipientEmail: string;
-}) {
+}): Promise<SendTestEmailForDraftResult> {
+  const profile = await prisma.userProfile.findFirst({
+    orderBy: { updatedAt: "desc" },
+    select: { id: true },
+  });
+  if (!profile) {
+    throw new ValidationError("Please create your profile before sending test emails.");
+  }
+
   const draft = await prisma.emailDraft.findUnique({
     where: { id: params.draftId },
     include: {
@@ -289,60 +307,90 @@ export async function sendTestEmailForDraft(params: {
     throw new NotFoundError("Email draft not found.");
   }
 
+  if (draft.userProfileId !== profile.id) {
+    throw new ValidationError(
+      "This email draft belongs to a different profile and cannot be used for test delivery."
+    );
+  }
+
+  // The recipient is never accepted from the client. Read the configured
+  // allowlist server-side and let sendTestOnlyEmail re-validate it.
+  const configuredRecipient = getRuntimeConfig().testRecipientEmail;
+  if (!configuredRecipient) {
+    throw new ForbiddenRecipientError(
+      "No TEST_RECIPIENT_EMAIL allowlist is configured in .env. Set TEST_RECIPIENT_EMAIL to your own personal email address before testing delivery."
+    );
+  }
+
   const delivery = await sendTestOnlyEmail({
-    recipientEmail: params.recipientEmail,
+    recipientEmail: configuredRecipient,
     subject: draft.subject,
     body: draft.body,
     founderName: draft.founder.name,
     startupName: draft.startup.name,
   });
 
-  await prisma.emailDraft.update({
-    where: { id: draft.id },
-    data: { status: "TEST_SENT" },
-  });
+  if (delivery.deliveryMode !== "RESEND_TEST" && delivery.deliveryMode !== "SIMULATED_PREVIEW") {
+    throw new Error("Unexpected email delivery mode.");
+  }
+  const isRealDelivery = delivery.deliveryMode === "RESEND_TEST";
+  const finalStatus = isRealDelivery ? "TEST_SENT" : "PREVIEW_RECORDED";
+  const recipientMasked = maskEmail(delivery.recipientEmail);
 
-  const outreach = await prisma.outreach.upsert({
-    where: {
-      userProfileId_founderId: {
-        userProfileId: draft.userProfileId,
-        founderId: draft.founderId,
+  await prisma.$transaction(async (tx) => {
+    await tx.emailDraft.update({
+      where: { id: draft.id },
+      data: { status: finalStatus },
+    });
+
+    const outreach = await tx.outreach.upsert({
+      where: {
+        userProfileId_founderId: {
+          userProfileId: draft.userProfileId,
+          founderId: draft.founderId,
+        },
       },
-    },
-    update: {
-      emailDraftId: draft.id,
-      status: "TEST_SENT",
-      lastTestSentAt: new Date(delivery.sentAt),
-      lastTestRecipient: delivery.recipientEmail,
-      lastDeliveryMode: delivery.deliveryMode,
-    },
-    create: {
-      userProfileId: draft.userProfileId,
-      startupId: draft.startupId,
-      founderId: draft.founderId,
-      emailDraftId: draft.id,
-      status: "TEST_SENT",
-      lastTestSentAt: new Date(delivery.sentAt),
-      lastTestRecipient: delivery.recipientEmail,
-      lastDeliveryMode: delivery.deliveryMode,
-    },
+      update: {
+        emailDraftId: draft.id,
+        status: finalStatus,
+        lastTestSentAt: new Date(delivery.sentAt),
+        lastTestRecipient: delivery.recipientEmail,
+        lastDeliveryMode: delivery.deliveryMode,
+      },
+      create: {
+        userProfileId: draft.userProfileId,
+        startupId: draft.startupId,
+        founderId: draft.founderId,
+        emailDraftId: draft.id,
+        status: finalStatus,
+        lastTestSentAt: new Date(delivery.sentAt),
+        lastTestRecipient: delivery.recipientEmail,
+        lastDeliveryMode: delivery.deliveryMode,
+      },
+    });
+
+    await tx.outreachActivity.create({
+      data: {
+        outreachId: outreach.id,
+        type: isRealDelivery ? "TEST_EMAIL_SENT" : "SIMULATED_PREVIEW",
+        summary: isRealDelivery
+          ? `Resend accepted a real test email for ${recipientMasked} (for ${draft.founder.name} @ ${draft.startup.name}).`
+          : `Recorded a simulated preview for ${recipientMasked} (for ${draft.founder.name} @ ${draft.startup.name}). No external email was transmitted.`,
+        metadataJson: JSON.stringify({
+          deliveryMode: delivery.deliveryMode,
+          messageId: delivery.messageId,
+          recipientMasked,
+        }),
+      },
+    });
   });
 
-  await prisma.outreachActivity.create({
-    data: {
-      outreachId: outreach.id,
-      type:
-        delivery.deliveryMode === "RESEND_TEST" ? "TEST_EMAIL_SENT" : "SIMULATED_PREVIEW",
-      summary:
-        delivery.deliveryMode === "RESEND_TEST"
-          ? `Sent real test email to allowlisted address ${delivery.recipientEmail} (for ${draft.founder.name} @ ${draft.startup.name}).`
-          : `Recorded simulated test preview to ${delivery.recipientEmail} (Resend not configured).`,
-      metadataJson: JSON.stringify({
-        deliveryMode: delivery.deliveryMode,
-        messageId: delivery.messageId,
-      }),
-    },
-  });
-
-  return delivery;
+  return {
+    deliveryMode: delivery.deliveryMode,
+    status: finalStatus,
+    recipientMasked,
+    sentAt: delivery.sentAt,
+    messageId: delivery.messageId,
+    notice: delivery.notice,
+  };
 }

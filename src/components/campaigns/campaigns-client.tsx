@@ -19,6 +19,19 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { formatDateShort } from "@/lib/utils";
+import {
+  statusLabel,
+  type EmailDraftStatusValue,
+} from "@/lib/status";
+
+function draftStatusBadgeVariant(
+  status: EmailDraftStatusValue
+): "success" | "info" | "outline" {
+  if (status === "TEST_SENT") return "success";
+  if (status === "PREVIEW_RECORDED") return "info";
+  if (status === "READY_FOR_REVIEW") return "outline";
+  return "outline";
+}
 
 export interface CampaignFounderOption {
   id: string;
@@ -36,7 +49,7 @@ export interface CampaignDraftItem {
   tone: EmailToneValue;
   providerUsed: string;
   modelUsed: string | null;
-  status: "DRAFT" | "READY_FOR_REVIEW" | "TEST_SENT";
+  status: EmailDraftStatusValue;
   evidenceUsed: string[];
   updatedAt: string;
   founder: {
@@ -82,12 +95,9 @@ export function CampaignsClient({
   const [modelUsed, setModelUsed] = useState<string | null>(null);
   const [evidenceUsed, setEvidenceUsed] = useState<string[]>([]);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
-  const [draftStatus, setDraftStatus] = useState<"DRAFT" | "READY_FOR_REVIEW" | "TEST_SENT">(
-    "DRAFT"
-  );
+  const [draftStatus, setDraftStatus] = useState<EmailDraftStatusValue>("DRAFT");
   const [drafts, setDrafts] = useState<CampaignDraftItem[]>(initialDrafts);
 
-  const [recipientInput, setRecipientInput] = useState("");
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
@@ -95,8 +105,10 @@ export function CampaignsClient({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<{
-    mode: string;
+    mode: "RESEND_TEST" | "SIMULATED_PREVIEW";
+    status: "PREVIEW_RECORDED" | "TEST_SENT";
     notice: string;
+    recipientMasked: string;
   } | null>(null);
 
   const selectedFounder = useMemo(
@@ -206,14 +218,14 @@ export function CampaignsClient({
     setDeliveryNotice(null);
 
     if (!testRecipientConfigured) {
-      setErrorMsg("No TEST_RECIPIENT_EMAIL is configured on the server.");
+      setErrorMsg(
+        "No test recipient configured. Set TEST_RECIPIENT_EMAIL in your server-side .env file."
+      );
       return;
     }
 
-    if (!recipientInput.trim()) {
-      setErrorMsg(
-        "Enter the configured TEST_RECIPIENT_EMAIL address before requesting test delivery."
-      );
+    if (!subject.trim() || !body.trim()) {
+      setErrorMsg("Generate or enter a subject and email body before requesting test delivery.");
       return;
     }
 
@@ -226,22 +238,31 @@ export function CampaignsClient({
 
     setSending(true);
     try {
+      // Only the draft ID is sent. The backend reads TEST_RECIPIENT_EMAIL from
+      // its own environment and enforces the allowlist there.
       const res = await fetch("/api/emails/send-test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          draftId: activeDraftId,
-          recipientEmail: recipientInput,
-        }),
+        body: JSON.stringify({ draftId: activeDraftId }),
       });
       const json = await res.json();
       if (!res.ok) {
         throw new Error(json?.error?.message ?? "Test email rejected.");
       }
-      setDraftStatus("TEST_SENT");
+
+      const result = json.result as {
+        deliveryMode: "RESEND_TEST" | "SIMULATED_PREVIEW";
+        status: "PREVIEW_RECORDED" | "TEST_SENT";
+        recipientMasked: string;
+        notice: string;
+      };
+
+      setDraftStatus(result.status);
       setDeliveryNotice({
-        mode: json.result.deliveryMode,
-        notice: json.result.notice,
+        mode: result.deliveryMode,
+        status: result.status,
+        notice: result.notice,
+        recipientMasked: result.recipientMasked,
       });
       await refreshDrafts();
     } catch (err) {
@@ -315,8 +336,13 @@ export function CampaignsClient({
                     onChange={(e) => {
                       setSelectedFounderId(e.target.value);
                       // Detach from any previously saved draft so saving writes a
-                      // fresh draft for the newly selected founder.
+                      // fresh draft for the newly selected founder. The editor is
+                      // now an unsaved draft for this founder, so any previous
+                      // preview/send badge or notice would be misleading.
                       setDraftId(undefined);
+                      setDraftStatus("DRAFT");
+                      setDeliveryNotice(null);
+                      setSuccessMsg(null);
                     }}
                   >
                     {founders.map((f) => (
@@ -414,8 +440,8 @@ export function CampaignsClient({
                   {modelUsed ? ` (${modelUsed})` : ""}
                 </CardDescription>
               </div>
-              <Badge variant={draftStatus === "TEST_SENT" ? "success" : "outline"}>
-                {draftStatus.replace(/_/g, " ")}
+              <Badge variant={draftStatusBadgeVariant(draftStatus)}>
+                {statusLabel(draftStatus)}
               </Badge>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -493,41 +519,39 @@ export function CampaignsClient({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs space-y-1">
+              <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs space-y-1.5">
                 <div>
                   <strong>Delivery Mode:</strong>{" "}
                   {emailMode === "RESEND_TEST"
-                    ? "Real Test Delivery (Resend)"
-                    : "Simulated Preview (No API key)"}
+                    ? "Real Test Delivery via Resend"
+                    : "Simulated Preview (Resend not configured)"}
                 </div>
                 <div>
-                  <strong>Configured Allowlist:</strong>{" "}
+                  <strong>Configured test recipient:</strong>{" "}
                   <span className="font-mono">
                     {testRecipientConfigured
                       ? testRecipientMasked
-                      : "Not set in TEST_RECIPIENT_EMAIL"}
+                      : "No test recipient configured"}
                   </span>
                 </div>
-                <div className="text-[11px] text-muted-foreground">
-                  The full address is never sent to the browser.
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="testRecipient">Recipient Email (Allowlist Checked)</Label>
-                <Input
-                  id="testRecipient"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="your.personal@email.com"
-                  value={recipientInput}
-                  onChange={(e) => setRecipientInput(e.target.value)}
-                />
+                {!testRecipientConfigured && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    No test recipient configured. Set TEST_RECIPIENT_EMAIL in your server-side
+                    .env file.
+                  </p>
+                )}
                 <p className="text-[11px] text-muted-foreground">
-                  Must exactly match the server-side TEST_RECIPIENT_EMAIL. Any other address
-                  (including founder emails) is rejected.
+                  The full address is never sent to the browser. Only the server-side allowlist
+                  can receive a test delivery.
                 </p>
               </div>
+
+              {!testRecipientConfigured && (
+                <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200">
+                  <strong>Test delivery disabled.</strong> Add TEST_RECIPIENT_EMAIL to your
+                  server-side .env file and restart the app.
+                </div>
+              )}
 
               <Button
                 type="button"
@@ -538,26 +562,47 @@ export function CampaignsClient({
                   sending ||
                   !subject.trim() ||
                   !body.trim() ||
-                  !recipientInput.trim() ||
                   !testRecipientConfigured
                 }
               >
                 <Send className="h-4 w-4" />
                 {sending
-                  ? "Processing Test Send..."
-                  : emailMode === "RESEND_TEST"
-                    ? "Send Real Test Email"
-                    : "Run Simulated Test Preview"}
+                  ? "Processing..."
+                  : !testRecipientConfigured
+                    ? "Configure Test Recipient First"
+                    : emailMode === "RESEND_TEST"
+                      ? "Send Test Email to My Address"
+                      : "Record Simulated Preview"}
               </Button>
 
               {deliveryNotice && (
-                <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-xs text-emerald-800 dark:text-emerald-200 space-y-1">
+                <div
+                  className={
+                    deliveryNotice.status === "TEST_SENT"
+                      ? "rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-xs text-emerald-800 dark:text-emerald-200 space-y-1"
+                      : "rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/40 p-3 text-xs text-blue-800 dark:text-blue-200 space-y-1"
+                  }
+                >
                   <div className="font-semibold">
-                    {deliveryNotice.mode === "RESEND_TEST"
-                      ? "Real Test Email Sent"
-                      : "Simulated Preview Recorded"}
+                    {deliveryNotice.status === "TEST_SENT"
+                      ? "TEST EMAIL SENT"
+                      : "PREVIEW RECORDED"}
                   </div>
-                  <p>{deliveryNotice.notice}</p>
+                  <p>
+                    {deliveryNotice.status === "TEST_SENT"
+                      ? "Your test email was successfully submitted to your configured test recipient through Resend. This confirms provider acceptance, not guaranteed inbox delivery."
+                      : "This was a simulated email preview. No external email was transmitted, and you will not receive an email."}
+                  </p>
+                  <div className="text-[11px] opacity-80 space-y-0.5">
+                    <div>
+                      Recipient: <span className="font-mono">{deliveryNotice.recipientMasked}</span>{" "}
+                      · Mode:{" "}
+                      {deliveryNotice.mode === "RESEND_TEST"
+                        ? "Resend test"
+                        : "Simulated preview"}
+                    </div>
+                    <p>{deliveryNotice.notice}</p>
+                  </div>
                 </div>
               )}
             </CardContent>
@@ -583,8 +628,8 @@ export function CampaignsClient({
                       <span className="text-xs font-semibold text-foreground truncate">
                         {d.founder.name} · {d.startup.name}
                       </span>
-                      <Badge variant={d.status === "TEST_SENT" ? "success" : "secondary"}>
-                        {d.status.replace(/_/g, " ")}
+                      <Badge variant={draftStatusBadgeVariant(d.status)}>
+                        {statusLabel(d.status)}
                       </Badge>
                     </div>
                     <div className="mt-1 text-xs text-foreground/80 truncate">{d.subject}</div>

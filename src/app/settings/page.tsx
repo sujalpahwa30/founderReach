@@ -95,11 +95,13 @@ export default async function SettingsPage() {
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Delivery Mode</span>
               <Badge variant={diagnostics.emailMode === "RESEND_TEST" ? "success" : "warning"}>
-                {diagnostics.emailMode}
+                {diagnostics.emailMode === "RESEND_TEST"
+                  ? "Real Resend Test"
+                  : "Simulated Preview"}
               </Badge>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">TEST_RECIPIENT_EMAIL</span>
+              <span className="text-muted-foreground">Test recipient (masked)</span>
               <span className="font-mono text-xs text-foreground">
                 {diagnostics.testRecipientMasked ?? "Not configured"}
               </span>

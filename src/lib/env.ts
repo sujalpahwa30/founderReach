@@ -63,9 +63,23 @@ export function getPublicRuntimeDiagnostics() {
   };
 }
 
-function maskEmail(email: string): string {
-  const [local, domain] = email.split("@");
-  if (!local || !domain) return email;
+/**
+ * Masks an email address for safe display in the UI and public API responses.
+ * The complete configured address must never be returned to the browser.
+ */
+export function maskEmail(email: string): string {
+  const trimmed = email.trim();
+  if (!trimmed) return "";
+
+  const at = trimmed.lastIndexOf("@");
+  if (at <= 0 || at === trimmed.length - 1) {
+    // Mask malformed values too, so a misconfigured allowlist cannot leak.
+    const visible = trimmed.slice(0, 2);
+    return `${visible}${"*".repeat(Math.max(1, trimmed.length - 2))}`;
+  }
+
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
   const visible = local.slice(0, 2);
   return `${visible}${"*".repeat(Math.max(1, local.length - 2))}@${domain}`;
 }

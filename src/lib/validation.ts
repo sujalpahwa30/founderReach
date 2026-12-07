@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  EDITABLE_EMAIL_DRAFT_STATUS_VALUES,
+  OUTREACH_STATUS_VALUES,
+} from "./status";
 
 export const educationInputSchema = z.object({
   id: z.string().optional(),
@@ -79,28 +83,21 @@ export const saveEmailDraftSchema = z.object({
   subject: z.string().trim().min(1, "Subject is required").max(220),
   body: z.string().trim().min(1, "Email body is required").max(6000),
   tone: emailToneSchema.default("DIRECT"),
-  status: z.enum(["DRAFT", "READY_FOR_REVIEW", "TEST_SENT"]).default("DRAFT"),
+  status: z.enum(EDITABLE_EMAIL_DRAFT_STATUS_VALUES).default("DRAFT"),
   providerUsed: z.string().trim().max(60).optional().default("template"),
   modelUsed: z.string().trim().max(120).nullable().optional(),
   evidenceUsed: z.array(z.string()).optional().default([]),
 });
 
-export const sendTestEmailSchema = z.object({
-  draftId: z.string().trim().min(1, "Draft ID is required"),
-  recipientEmail: z.string().trim().email("A valid recipient email is required"),
-});
+export const sendTestEmailSchema = z
+  .object({
+    // The recipient is intentionally not accepted from the client. The server
+    // always reads TEST_RECIPIENT_EMAIL and the allowlist is enforced there.
+    draftId: z.string().trim().min(1, "Draft ID is required"),
+  })
+  .strict();
 
-export const outreachStatusSchema = z.enum([
-  "DRAFT",
-  "READY_FOR_REVIEW",
-  "TEST_SENT",
-  "PLANNED_OUTREACH",
-  "CONTACTED_MANUALLY",
-  "REPLIED",
-  "INTERESTED",
-  "NOT_INTERESTED",
-  "ARCHIVED",
-]);
+export const outreachStatusSchema = z.enum(OUTREACH_STATUS_VALUES);
 
 export type OutreachStatusValue = z.infer<typeof outreachStatusSchema>;
 

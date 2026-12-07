@@ -1,6 +1,35 @@
 import { prisma } from "../db";
+import { maskEmail } from "../env";
 import { NotFoundError, ValidationError } from "../errors";
 import type { OutreachStatusValue } from "../validation";
+
+/**
+ * Public, browser-safe representation of an outreach record. The raw
+ * lastTestRecipient value is retained only in the database for audit purposes.
+ */
+function toPublicOutreachRecord(record: {
+  id: string;
+  status: string;
+  notes: string;
+  followUpDate: Date | null;
+  lastTestSentAt: Date | null;
+  lastTestRecipient: string | null;
+  lastDeliveryMode: string;
+  updatedAt: Date;
+}) {
+  return {
+    id: record.id,
+    status: record.status,
+    notes: record.notes,
+    followUpDate: record.followUpDate ? record.followUpDate.toISOString() : null,
+    lastTestSentAt: record.lastTestSentAt ? record.lastTestSentAt.toISOString() : null,
+    lastTestRecipientMasked: record.lastTestRecipient
+      ? maskEmail(record.lastTestRecipient)
+      : null,
+    lastDeliveryMode: record.lastDeliveryMode,
+    updatedAt: record.updatedAt.toISOString(),
+  };
+}
 
 export async function listOutreachRecords(filters?: {
   status?: string;
@@ -47,7 +76,7 @@ export async function listOutreachRecords(filters?: {
       notes: r.notes,
       followUpDate: r.followUpDate ? r.followUpDate.toISOString() : null,
       lastTestSentAt: r.lastTestSentAt ? r.lastTestSentAt.toISOString() : null,
-      lastTestRecipient: r.lastTestRecipient,
+      lastTestRecipientMasked: r.lastTestRecipient ? maskEmail(r.lastTestRecipient) : null,
       lastDeliveryMode: r.lastDeliveryMode,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -146,7 +175,7 @@ export async function upsertOutreachRecord(params: {
       },
     });
 
-    return created;
+    return toPublicOutreachRecord(created);
   }
 
   const updated = await prisma.outreach.update({
@@ -196,5 +225,5 @@ export async function upsertOutreachRecord(params: {
     await prisma.outreachActivity.createMany({ data: activityEntries });
   }
 
-  return updated;
+  return toPublicOutreachRecord(updated);
 }

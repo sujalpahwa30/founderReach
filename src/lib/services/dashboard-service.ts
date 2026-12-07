@@ -20,6 +20,7 @@ export async function getDashboardData() {
     matchingFoundersCount,
     emailsDraftedCount,
     testEmailsSentCount,
+    previewsRecordedCount,
     topMatches,
     recentFounders,
     outreachRows,
@@ -39,6 +40,16 @@ export async function getDashboardData() {
       ? prisma.outreach.count({
           where: {
             userProfileId: profile.id,
+            lastDeliveryMode: "RESEND_TEST",
+            lastTestSentAt: { not: null },
+          },
+        })
+      : Promise.resolve(0),
+    profile
+      ? prisma.outreach.count({
+          where: {
+            userProfileId: profile.id,
+            lastDeliveryMode: "SIMULATED_PREVIEW",
             lastTestSentAt: { not: null },
           },
         })
@@ -121,11 +132,11 @@ export async function getDashboardData() {
         href: "/discover",
         priority: "high",
       });
-    } else if (testEmailsSentCount === 0) {
+    } else if (testEmailsSentCount === 0 && previewsRecordedCount === 0) {
       nextActions.push({
-        title: "Review & send a test email to your personal inbox",
+        title: "Review and run a test delivery to your personal inbox",
         description:
-          "Open Email Campaigns to inspect your draft and run a safe test delivery to your allowlisted address.",
+          "Open Email Campaigns to inspect your draft, record a simulated preview, or send a real test email to your allowlisted address.",
         href: "/campaigns",
         priority: "high",
       });
@@ -146,6 +157,7 @@ export async function getDashboardData() {
       matchingFounders: matchingFoundersCount,
       emailsDrafted: emailsDraftedCount,
       testEmailsSent: testEmailsSentCount,
+      previewsRecorded: previewsRecordedCount,
     },
     hasProfile: Boolean(profile),
     profileSummary: profile

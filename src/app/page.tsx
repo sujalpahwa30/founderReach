@@ -10,6 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import { getDashboardData } from "@/lib/services/dashboard-service";
+import { statusLabel } from "@/lib/status";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatDateShort } from "@/lib/utils";
@@ -51,7 +52,10 @@ export default async function DashboardPage() {
     {
       label: "Test Emails Sent",
       value: data.metrics.testEmailsSent,
-      sub: "Allowlisted test deliveries",
+      sub:
+        data.metrics.previewsRecorded > 0
+          ? `${data.metrics.previewsRecorded} simulated preview${data.metrics.previewsRecorded === 1 ? "" : "s"} recorded`
+          : "Real Resend test deliveries",
       icon: Send,
       href: "/outreach",
     },
@@ -255,7 +259,7 @@ export default async function DashboardPage() {
                 <div className="flex flex-wrap gap-2">
                   {outreachEntries.map(([status, count]) => (
                     <Badge key={status} variant="outline" className="gap-1.5 py-1">
-                      <span>{status.replace(/_/g, " ")}</span>
+                      <span>{statusLabel(status)}</span>
                       <span className="font-semibold text-foreground">{count}</span>
                     </Badge>
                   ))}

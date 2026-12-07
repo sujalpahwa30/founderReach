@@ -13,23 +13,27 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { OutreachStatusValue } from "@/lib/validation";
+import { OUTREACH_STATUS_VALUES, statusLabel } from "@/lib/status";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { formatDateShort } from "@/lib/utils";
 
-const ALL_STATUSES: OutreachStatusValue[] = [
-  "DRAFT",
-  "READY_FOR_REVIEW",
-  "TEST_SENT",
-  "PLANNED_OUTREACH",
-  "CONTACTED_MANUALLY",
-  "REPLIED",
-  "INTERESTED",
-  "NOT_INTERESTED",
-  "ARCHIVED",
-];
+const ALL_STATUSES: OutreachStatusValue[] = [...OUTREACH_STATUS_VALUES];
+
+function outreachStatusBadgeVariant(
+  status: OutreachStatusValue
+): "success" | "info" | "warning" | "secondary" | "outline" {
+  if (status === "TEST_SENT") return "success";
+  if (status === "PREVIEW_RECORDED") return "info";
+  if (status === "CONTACTED_MANUALLY" || status === "REPLIED" || status === "INTERESTED") {
+    return "success";
+  }
+  if (status === "NOT_INTERESTED" || status === "ARCHIVED") return "secondary";
+  if (status === "PLANNED_OUTREACH") return "warning";
+  return "outline";
+}
 
 export interface OutreachItem {
   id: string;
@@ -37,7 +41,7 @@ export interface OutreachItem {
   notes: string;
   followUpDate: string | null;
   lastTestSentAt: string | null;
-  lastTestRecipient: string | null;
+  lastTestRecipientMasked: string | null;
   lastDeliveryMode: "NONE" | "SIMULATED_PREVIEW" | "RESEND_TEST";
   updatedAt: string;
   founder: {
@@ -184,7 +188,7 @@ export function OutreachClient({
               <option value="ALL">All Statuses</option>
               {ALL_STATUSES.map((st) => (
                 <option key={st} value={st}>
-                  {st.replace(/_/g, " ")}
+                  {statusLabel(st)}
                 </option>
               ))}
             </Select>
@@ -291,12 +295,18 @@ function OutreachRowCard({
                   {record.startup.name}
                 </Link>
               </span>
+              <Badge variant={outreachStatusBadgeVariant(record.status)}>
+                {statusLabel(record.status)}
+              </Badge>
               {record.lastDeliveryMode !== "NONE" && (
-                <Badge variant="success" className="gap-1">
+                <Badge
+                  variant={record.lastDeliveryMode === "RESEND_TEST" ? "success" : "info"}
+                  className="gap-1"
+                >
                   <ShieldCheck className="h-3 w-3" />
                   {record.lastDeliveryMode === "RESEND_TEST"
-                    ? "Real Test Delivered (Self Only)"
-                    : "Simulated Preview Only"}
+                    ? "Real Resend Test (Self Only)"
+                    : "Simulated Preview (No Email Sent)"}
                 </Badge>
               )}
             </div>
@@ -319,7 +329,7 @@ function OutreachRowCard({
             >
               {ALL_STATUSES.map((st) => (
                 <option key={st} value={st}>
-                  {st.replace(/_/g, " ")}
+                  {statusLabel(st)}
                 </option>
               ))}
             </Select>

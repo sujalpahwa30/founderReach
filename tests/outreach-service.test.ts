@@ -4,7 +4,7 @@ import { NotFoundError } from "@/lib/errors";
 import { listOutreachRecords, upsertOutreachRecord } from "@/lib/services/outreach-service";
 
 describe("Outreach Tracker Service (SQLite Integration)", () => {
-  let testProfileId: string | null = null;
+  let testProfileId: string;
   let sampleFounderId: string;
 
   beforeAll(async () => {
@@ -16,30 +16,16 @@ describe("Outreach Tracker Service (SQLite Integration)", () => {
     }
     sampleFounderId = founder.id;
 
-    // Only create a temporary profile if none exists yet, and clean up afterwards
-    const existing = await prisma.userProfile.findFirst({ select: { id: true } });
-    if (!existing) {
-      const created = await prisma.userProfile.create({
-        data: { fullName: "Vitest Outreach Candidate" },
-      });
-      testProfileId = created.id;
-    }
+    // Always create an isolated temporary profile (newest = active) so these
+    // tests never mutate or delete a real profile's outreach records.
+    const created = await prisma.userProfile.create({
+      data: { fullName: "Vitest Outreach Candidate" },
+    });
+    testProfileId = created.id;
   });
 
   afterAll(async () => {
-    if (testProfileId) {
-      await prisma.userProfile.delete({ where: { id: testProfileId } });
-    } else {
-      const active = await prisma.userProfile.findFirst({
-        orderBy: { updatedAt: "desc" },
-        select: { id: true },
-      });
-      if (active) {
-        await prisma.outreach.deleteMany({
-          where: { userProfileId: active.id, founderId: sampleFounderId },
-        });
-      }
-    }
+    await prisma.userProfile.delete({ where: { id: testProfileId } });
     await prisma.$disconnect();
   });
 
@@ -73,5 +59,46 @@ describe("Outreach Tracker Service (SQLite Integration)", () => {
         status: "DRAFT",
       })
     ).rejects.toThrow(NotFoundError);
+  });
+
+  it("returns only a masked test recipient in outreach list responses", async () => {
+    const active = await prisma.userProfile.findFirst({
+      orderBy: { updatedAt: "desc" },
+      select: { id: true },
+    });
+    expect(active).not.toBeNull();
+
+    await prisma.outreach.update({
+      where: {
+        userProfileId_founderId: {
+          userProfileId: active!.id,
+          founderId: sampleFounderId,
+        },
+      },
+      data: {
+        status: "PREVIEW_RECORDED",
+        lastDeliveryMode: "SIMULATED_PREVIEW",
+        lastTestRecipient: "qa.person@example.com",
+        lastTestSentAt: new Date("2026-12-07T12:00:00.000Z"),
+      },
+    });
+
+    const records = await listOutreachRecords();
+    const record = records.find((r) => r.founder.id === sampleFounderId);
+
+    expect(record?.lastTestRecipientMasked).toBe("qa*******@example.com");
+    expect(record).not.toHaveProperty("lastTestRecipient");
+    expect(JSON.stringify(record)).not.toContain("qa.person@example.com");
+  });
+
+  it("sanitizes outreach mutation responses", async () => {
+    const record = await upsertOutreachRecord({
+      founderId: sampleFounderId,
+      status: "PREVIEW_RECORDED",
+    });
+
+    expect(record).not.toHaveProperty("lastTestRecipient");
+    expect(record).toHaveProperty("lastTestRecipientMasked");
+    expect(record.status).toBe("PREVIEW_RECORDED");
   });
 });

@@ -31,7 +31,28 @@ describe("Test-Only Email Sender & Allowlist", () => {
 
     expect(result.deliveryMode).toBe("SIMULATED_PREVIEW");
     expect(result.recipientEmail).toBe("sujal.test@example.com");
+    expect(result.recipientMasked).toBe("su********@example.com");
     expect(result.messageId).toBeNull();
+    expect(result.notice).not.toContain("sujal.test@example.com");
+  });
+
+  it("does not call the Resend client in simulated mode", async () => {
+    const mockSend = vi.fn();
+
+    const result = await sendTestOnlyEmail(
+      {
+        recipientEmail: "sujal.test@example.com",
+        subject: "Simulated",
+        body: "No external email should be transmitted.",
+        founderName: "Liyas Thomas",
+        startupName: "Hoppscotch",
+      },
+      baseConfig,
+      () => ({ emails: { send: mockSend } })
+    );
+
+    expect(result.deliveryMode).toBe("SIMULATED_PREVIEW");
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it("delivers via Resend when RESEND_API_KEY and TEST_RECIPIENT_EMAIL are configured", async () => {
@@ -53,7 +74,13 @@ describe("Test-Only Email Sender & Allowlist", () => {
 
     expect(result.deliveryMode).toBe("RESEND_TEST");
     expect(result.messageId).toBe("email_123");
+    expect(result.recipientMasked).toBe("su********@example.com");
+    expect(result.notice).not.toContain("sujal.test@example.com");
     expect(mockSend).toHaveBeenCalledTimes(1);
+
+    const call = mockSend.mock.calls[0][0];
+    expect(call.to).toBe("sujal.test@example.com");
+    expect(call.to).not.toContain("founder");
   });
 
   it("rejects founder or arbitrary email addresses", async () => {

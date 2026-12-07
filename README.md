@@ -35,7 +35,7 @@ FounderReach is an independent project. It is not affiliated with, endorsed by, 
 - **Founder and startup detail pages** — evidence, match breakdowns, source links, and contact provenance.
 - **Personalised email studio** — grounded subject/body generation with four tones, editable drafts, copy, save, and ready-for-review states.
 - **Pluggable AI generation** — deterministic template provider by default, optional local Ollama, optional OpenAI-compatible endpoint, and automatic fallback.
-- **Test-only email delivery** — a server-side allowlist restricts delivery to a single configured personal address; founder addresses are never accepted.
+- **Test-only email delivery** — a server-side allowlist restricts delivery to a single configured personal address; simulated previews and real Resend tests are tracked as distinct statuses.
 - **Outreach tracking** — pipeline statuses, notes, follow-up dates, and an activity history.
 - **Light and dark themes** — class-based theme switching with persisted preference, system default on first visit, and no flash of the wrong theme.
 - **Runtime diagnostics** — provider, email mode, database counts, and safety posture are visible in Settings without exposing secrets.
@@ -65,7 +65,7 @@ Outreach tracking (/outreach)
 3. Browse and filter ranked founders, inspect the score breakdown and evidence.
 4. Generate a personalised email for a selected founder.
 5. Edit the draft, save it, and mark it ready for review.
-6. Send a test only to the configured personal address, or record a simulated preview.
+6. Record a simulated preview or send a real test email to the configured personal address.
 7. Track status, notes, and follow-ups in the outreach tracker.
 
 ## Screenshots
@@ -172,7 +172,7 @@ Generated output must pass Zod validation and forbidden-hallucination checks. An
 
 ### Outreach management
 
-Draft saves synchronise an `Outreach` record. Status changes, notes, follow-up dates, test previews, and test sends create `OutreachActivity` entries. Test delivery is always separated from manual founder outreach.
+Draft saves synchronise an `Outreach` record. Status changes, notes, follow-up dates, test previews, and test sends create `OutreachActivity` entries. Simulated previews store `PREVIEW_RECORDED`; real Resend tests store `TEST_SENT`. Test delivery is always separated from manual founder outreach, and only a manual status change can mark a founder as contacted.
 
 ### Important engineering decisions
 
@@ -332,9 +332,10 @@ Next.js development mode compiles routes on first request. For realistic perform
 
 ### Test-email modes
 
-- **Simulated preview:** `TEST_RECIPIENT_EMAIL` is set and `RESEND_API_KEY` is empty. The server records the preview without transmitting email.
-- **Real test delivery:** both `TEST_RECIPIENT_EMAIL` and `RESEND_API_KEY` are set. Resend sends only to the allowlisted address.
-- **Rejected:** `TEST_RECIPIENT_EMAIL` is empty, or the requested recipient differs from it. No email is sent and no preview is recorded.
+- **Simulated preview:** `TEST_RECIPIENT_EMAIL` is set and `RESEND_API_KEY` is empty. The server stores `PREVIEW_RECORDED` on the draft and outreach record, writes a `SIMULATED_PREVIEW` activity, and transmits nothing.
+- **Real test delivery:** both `TEST_RECIPIENT_EMAIL` and `RESEND_API_KEY` are set. Resend sends only to the allowlisted address. On provider acceptance, the server stores `TEST_SENT` and writes a `TEST_EMAIL_SENT` activity.
+- **Rejected:** `TEST_RECIPIENT_EMAIL` is empty. No email is sent, no preview is recorded, and draft/outreach statuses are unchanged.
+- **Recipient source:** the browser submits only the draft ID. The server reads `TEST_RECIPIENT_EMAIL` from its own environment and re-runs `assertAllowedTestRecipient`; there is no client-supplied recipient.
 
 ## Database setup
 
@@ -408,10 +409,22 @@ FounderReach supports personalised outreach drafting, but its built-in delivery 
 
 - `assertAllowedTestRecipient` runs on the server before any delivery attempt.
 - Only the exact address in `TEST_RECIPIENT_EMAIL` is accepted.
+- The browser never supplies or receives the full recipient address. The send-test API accepts only a draft ID, and the server reads the allowlist from its environment.
+- Public diagnostics and API responses expose only a masked recipient (for example, `qa*******@example.com`).
 - Founder email addresses, even if present in the database, are rejected by the allowlist.
 - Test subjects are prefixed with `[TEST PREVIEW for ...]`.
+- If `TEST_RECIPIENT_EMAIL` is missing, every delivery request is rejected before any status changes.
 - If `RESEND_API_KEY` is missing, the server records a simulated preview and transmits nothing.
-- If `TEST_RECIPIENT_EMAIL` is missing, every delivery request is rejected.
+
+### Delivery statuses
+
+| Delivery mode | Draft status | Outreach status | Activity |
+|---|---|---|---|
+| No delivery attempt | `DRAFT` or `READY_FOR_REVIEW` | `DRAFT` or `READY_FOR_REVIEW` | Draft activity only |
+| Simulated preview | `PREVIEW_RECORDED` | `PREVIEW_RECORDED` | `SIMULATED_PREVIEW` |
+| Real Resend test | `TEST_SENT` | `TEST_SENT` | `TEST_EMAIL_SENT` |
+
+`TEST_SENT` is written only after Resend accepts the request. Provider acceptance confirms that the request was submitted; it does not prove inbox delivery. A simulated preview never implies that the founder was contacted, and the outreach status remains manual for `CONTACTED_MANUALLY`.
 
 This restriction is enforced in the API layer, not in the UI, so changing client state cannot bypass it.
 
@@ -440,10 +453,11 @@ The suite uses Vitest with Testing Library and covers:
 - Local resume parsing and validation (`resume-parser.test.ts`)
 - AI prompt construction, validation, and fallback (`email-generation.test.ts`)
 - Server-side recipient allowlisting and delivery modes (`email-sender.test.ts`)
-- Draft ownership, saving, and synchronisation (`email-service.test.ts`)
-- Outreach status, notes, and activity history (`outreach-service.test.ts`)
+- Simulated/real delivery status transitions, activity types, and failed-provider safety (`email-service.test.ts`)
+- Outreach status, notes, activity history, and recipient masking (`outreach-service.test.ts`)
 - Profile persistence and match recomputation (`profile-service.test.ts`)
-- Public diagnostics sanitisation, including the raw test recipient email (`env.test.ts`)
+- Public diagnostics sanitisation, secret non-exposure, and malformed-address masking (`env.test.ts`)
+- Delivery panel status text, disabled configuration state, request redaction, and saved-draft badges (`campaigns-client.test.tsx`)
 
 Run all checks:
 
@@ -454,7 +468,7 @@ npm test
 npm run build
 ```
 
-Current verified result: **8 test files, 37 tests passing**. Integration tests create temporary profiles in the local SQLite database and remove them afterwards.
+Current verified result: **9 test files, 51 tests passing**. Integration tests create temporary profiles in the local SQLite database and remove them afterwards.
 
 ### Continuous integration
 
@@ -483,7 +497,7 @@ Key changes:
 ## Security and privacy considerations
 
 - `.env` is gitignored. Only `.env.example` should be committed.
-- API keys are never exposed to the browser. Settings and Campaigns show only a masked version of the configured test address; the operator must enter the address for test delivery, and the raw value is never sent to the browser.
+- API keys are never exposed to the browser. Settings and Campaigns show only a masked version of the configured test address; the send-test API accepts only a draft ID and the server reads the allowlist from its environment. The raw recipient is retained only in the database for audit purposes and is masked in outreach API responses.
 - Resume files are parsed locally and are not sent to AI providers. Only sanitised structured facts are used for email generation.
 - Founder data is limited to public professional information and documented sources. Missing emails are left empty rather than fabricated.
 - All API inputs are validated with Zod.

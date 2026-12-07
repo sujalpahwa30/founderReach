@@ -1,5 +1,5 @@
 import { Resend } from "resend";
-import { getRuntimeConfig, type RuntimeConfig } from "./env";
+import { getRuntimeConfig, maskEmail, type RuntimeConfig } from "./env";
 import { AppError, ForbiddenRecipientError } from "./errors";
 
 export interface SendTestEmailInput {
@@ -13,6 +13,7 @@ export interface SendTestEmailInput {
 export interface SendTestEmailResult {
   deliveryMode: "RESEND_TEST" | "SIMULATED_PREVIEW";
   recipientEmail: string;
+  recipientMasked: string;
   sentAt: string;
   messageId: string | null;
   notice: string;
@@ -69,11 +70,13 @@ export async function sendTestOnlyEmail(
 
   const prefixedSubject = `[TEST PREVIEW for ${input.founderName} @ ${input.startupName}] ${input.subject}`;
   const nowIso = new Date().toISOString();
+  const recipientMasked = maskEmail(allowedRecipient);
 
   if (!config.resendApiKey) {
     return {
       deliveryMode: "SIMULATED_PREVIEW",
       recipientEmail: allowedRecipient,
+      recipientMasked,
       sentAt: nowIso,
       messageId: null,
       notice:
@@ -102,9 +105,10 @@ export async function sendTestOnlyEmail(
     return {
       deliveryMode: "RESEND_TEST",
       recipientEmail: allowedRecipient,
+      recipientMasked,
       sentAt: nowIso,
       messageId: response.data?.id ?? null,
-      notice: `Real test email delivered to your allowlisted address (${allowedRecipient}) via Resend.`,
+      notice: `Resend accepted a real test email for your allowlisted address (${recipientMasked}). Provider acceptance does not confirm inbox delivery.`,
     };
   } catch (error) {
     if (error instanceof AppError) throw error;
