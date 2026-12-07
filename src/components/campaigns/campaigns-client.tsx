@@ -56,14 +56,16 @@ export function CampaignsClient({
   initialDrafts,
   initialFounderId,
   hasProfile,
-  testRecipientEmail,
+  testRecipientMasked,
+  testRecipientConfigured,
   emailMode,
 }: {
   founders: CampaignFounderOption[];
   initialDrafts: CampaignDraftItem[];
   initialFounderId?: string;
   hasProfile: boolean;
-  testRecipientEmail: string | null;
+  testRecipientMasked: string | null;
+  testRecipientConfigured: boolean;
   emailMode: "RESEND_TEST" | "SIMULATED_PREVIEW";
 }) {
   const [selectedFounderId, setSelectedFounderId] = useState(
@@ -85,7 +87,7 @@ export function CampaignsClient({
   );
   const [drafts, setDrafts] = useState<CampaignDraftItem[]>(initialDrafts);
 
-  const [recipientInput, setRecipientInput] = useState(testRecipientEmail ?? "");
+  const [recipientInput, setRecipientInput] = useState("");
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
@@ -202,6 +204,18 @@ export function CampaignsClient({
     setErrorMsg(null);
     setSuccessMsg(null);
     setDeliveryNotice(null);
+
+    if (!testRecipientConfigured) {
+      setErrorMsg("No TEST_RECIPIENT_EMAIL is configured on the server.");
+      return;
+    }
+
+    if (!recipientInput.trim()) {
+      setErrorMsg(
+        "Enter the configured TEST_RECIPIENT_EMAIL address before requesting test delivery."
+      );
+      return;
+    }
 
     // Persist the current editor content first so test delivery always uses the
     // latest subject/body the user sees, not a stale previously-saved draft.
@@ -487,10 +501,15 @@ export function CampaignsClient({
                     : "Simulated Preview (No API key)"}
                 </div>
                 <div>
-                  <strong>Allowed Recipient:</strong>{" "}
+                  <strong>Configured Allowlist:</strong>{" "}
                   <span className="font-mono">
-                    {testRecipientEmail ?? "Not set in TEST_RECIPIENT_EMAIL"}
+                    {testRecipientConfigured
+                      ? testRecipientMasked
+                      : "Not set in TEST_RECIPIENT_EMAIL"}
                   </span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  The full address is never sent to the browser.
                 </div>
               </div>
 
@@ -499,13 +518,14 @@ export function CampaignsClient({
                 <Input
                   id="testRecipient"
                   type="email"
+                  autoComplete="email"
                   placeholder="your.personal@email.com"
                   value={recipientInput}
                   onChange={(e) => setRecipientInput(e.target.value)}
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Any address other than TEST_RECIPIENT_EMAIL (including founder emails) is
-                  rejected server-side.
+                  Must exactly match the server-side TEST_RECIPIENT_EMAIL. Any other address
+                  (including founder emails) is rejected.
                 </p>
               </div>
 
@@ -514,7 +534,13 @@ export function CampaignsClient({
                 variant="primary"
                 className="w-full"
                 onClick={handleSendTest}
-                disabled={sending || !subject.trim() || !body.trim()}
+                disabled={
+                  sending ||
+                  !subject.trim() ||
+                  !body.trim() ||
+                  !recipientInput.trim() ||
+                  !testRecipientConfigured
+                }
               >
                 <Send className="h-4 w-4" />
                 {sending

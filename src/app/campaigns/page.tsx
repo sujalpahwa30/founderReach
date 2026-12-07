@@ -24,7 +24,8 @@ export default async function CampaignsPage({
       initialDrafts={drafts}
       initialFounderId={founderId}
       hasProfile={options.hasProfile}
-      testRecipientEmail={diagnostics.testRecipientEmail}
+      testRecipientMasked={diagnostics.testRecipientMasked}
+      testRecipientConfigured={diagnostics.testRecipientConfigured}
       emailMode={diagnostics.emailMode}
     />
   );

@@ -9,6 +9,7 @@ An AI-assisted platform for discovering relevant founders at Indian startups, ge
 [![Prisma](https://img.shields.io/badge/Prisma-6.19-2D3748?logo=prisma&logoColor=white)](https://www.prisma.io/)
 [![SQLite](https://img.shields.io/badge/SQLite-local-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Vitest](https://img.shields.io/badge/Vitest-3.2-6E9F18?logo=vitest&logoColor=white)](https://vitest.dev/)
+[![CI](https://github.com/sujalpahwa30/founderReach/actions/workflows/ci.yml/badge.svg)](https://github.com/sujalpahwa30/founderReach/actions/workflows/ci.yml)
 
 ## Overview
 
@@ -186,6 +187,7 @@ Draft saves synchronise an `Outreach` record. Status changes, notes, follow-up d
 
 ```text
 FounderReach/
+├── .github/workflows/ci.yml      # CI: typecheck, lint, test, build
 ├── docs/                         # Architecture, methodology, research, handoff notes
 ├── prisma/
 │   ├── migrations/               # SQLite migration history
@@ -441,6 +443,7 @@ The suite uses Vitest with Testing Library and covers:
 - Draft ownership, saving, and synchronisation (`email-service.test.ts`)
 - Outreach status, notes, and activity history (`outreach-service.test.ts`)
 - Profile persistence and match recomputation (`profile-service.test.ts`)
+- Public diagnostics sanitisation, including the raw test recipient email (`env.test.ts`)
 
 Run all checks:
 
@@ -451,7 +454,11 @@ npm test
 npm run build
 ```
 
-Current verified result: **7 test files, 33 tests passing**. Integration tests create temporary profiles in the local SQLite database and remove them afterwards.
+Current verified result: **8 test files, 37 tests passing**. Integration tests create temporary profiles in the local SQLite database and remove them afterwards.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. It installs from the lockfile, generates the Prisma client, creates and seeds the SQLite database, then runs typecheck, lint, tests, and the production build.
 
 ## Performance and engineering decisions
 
@@ -476,7 +483,7 @@ Key changes:
 ## Security and privacy considerations
 
 - `.env` is gitignored. Only `.env.example` should be committed.
-- API keys are never exposed to the browser. Settings shows a masked version of the configured test address; the single-user Campaigns page intentionally displays and prefills the allowlisted `TEST_RECIPIENT_EMAIL` so the operator can confirm the test target.
+- API keys are never exposed to the browser. Settings and Campaigns show only a masked version of the configured test address; the operator must enter the address for test delivery, and the raw value is never sent to the browser.
 - Resume files are parsed locally and are not sent to AI providers. Only sanitised structured facts are used for email generation.
 - Founder data is limited to public professional information and documented sources. Missing emails are left empty rather than fabricated.
 - All API inputs are validated with Zod.

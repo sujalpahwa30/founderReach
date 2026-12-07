@@ -55,7 +55,6 @@ export function getPublicRuntimeDiagnostics() {
     testRecipientMasked: cfg.testRecipientEmail
       ? maskEmail(cfg.testRecipientEmail)
       : null,
-    testRecipientEmail: cfg.testRecipientEmail || null,
     resendConfigured: Boolean(cfg.resendApiKey),
     emailMode:
       cfg.testRecipientEmail && cfg.resendApiKey

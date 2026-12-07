@@ -109,6 +109,46 @@ function normalizeCity(city: string): string {
   return lower.trim();
 }
 
+const ENGINEERING_SIGNAL_TOKENS = new Set([
+  "developer",
+  "developers",
+  "engineering",
+  "engineer",
+  "engineers",
+  "infrastructure",
+  "api",
+  "apis",
+  "sdk",
+  "sdks",
+  "devops",
+  "backend",
+  "frontend",
+  "database",
+  "databases",
+  "runtime",
+  "compiler",
+  "cli",
+]);
+
+const TECHNICAL_DESIGNATION_TOKENS = new Set([
+  "cto",
+  "engineering",
+  "engineer",
+  "architect",
+  "developer",
+  "technical",
+  "technology",
+]);
+
+function hasEngineeringSignal(tokens: Set<string>): boolean {
+  if (Array.from(ENGINEERING_SIGNAL_TOKENS).some((token) => tokens.has(token))) {
+    return true;
+  }
+  if (tokens.has("open") && tokens.has("source")) return true;
+  if (tokens.has("full") && tokens.has("stack")) return true;
+  return false;
+}
+
 /**
  * Deterministic, explainable weighted matching algorithm.
  * Weights: Skills 35%, Role 25%, Industry/Domain 20%, Experience/Projects 10%, Location 10%.
@@ -120,6 +160,13 @@ export function calculateFounderMatch(
 ): MatchBreakdown {
   const startupCorpus = `${startup.name} ${startup.description} ${startup.industry} ${startup.technologies.join(" ")} ${startup.domainTags.join(" ")}`.toLowerCase();
   const founderCorpus = `${founder.designation} ${founder.bio}`.toLowerCase();
+  const startupTokens = new Set(tokenize(startupCorpus));
+  const founderTokens = new Set(tokenize(founderCorpus));
+  const founderIsTechnical = Array.from(TECHNICAL_DESIGNATION_TOKENS).some((token) =>
+    founderTokens.has(token)
+  );
+  const startupHasEngineeringSignal =
+    startup.industry === "Developer Tools" || hasEngineeringSignal(startupTokens);
 
   // 1. Skill similarity (35%)
   const userSkillNames = profile.skills.map((s) => s.name.trim()).filter(Boolean);
@@ -164,28 +211,19 @@ export function calculateFounderMatch(
   if (preferredRoles.length > 0) {
     for (const role of preferredRoles) {
       if (role.includes("engineer") || role.includes("developer") || role.includes("architect") || role.includes("intern")) {
-        if (
-          founderCorpus.includes("cto") ||
-          founderCorpus.includes("engineering") ||
-          founderCorpus.includes("architect") ||
-          founderCorpus.includes("ceo") ||
-          startup.industry === "Developer Tools" ||
-          startup.industry === "AI & ML" ||
-          startup.industry === "SaaS" ||
-          startup.industry === "Automation"
-        ) {
+        if (founderIsTechnical || startupHasEngineeringSignal) {
           roleMatches.add(role);
         }
       }
       if ((role.includes("ai") || role.includes("ml")) && (startup.industry === "AI & ML" || startupCorpus.includes("ai") || startupCorpus.includes("llm"))) {
         roleMatches.add(role);
       }
-      if ((role.includes("product") || role.includes("founding")) && (founderCorpus.includes("ceo") || founderCorpus.includes("product") || (startup.stage ?? "").toLowerCase().includes("seed"))) {
+      if (role.includes("product") && (founderCorpus.includes("ceo") || founderCorpus.includes("product") || (startup.stage ?? "").toLowerCase().includes("seed"))) {
         roleMatches.add(role);
       }
       if (role.includes("full-stack") || role.includes("frontend") || role.includes("backend")) {
         const webTech = ["react", "next.js", "typescript", "node.js", "python", "django", "vue.js", "postgresql", "api"];
-        if (webTech.some((t) => startupCorpus.includes(t)) || startup.industry === "SaaS" || startup.industry === "Developer Tools") {
+        if (webTech.some((t) => startupCorpus.includes(t)) || startup.industry === "Developer Tools") {
           roleMatches.add(role);
         }
       }

@@ -106,6 +106,132 @@ describe("Explainable Founder Matching Engine", () => {
     expect(strongMatch.industryScore).toBeGreaterThan(weakMatch.industryScore);
   });
 
+  it("does not infer engineering role relevance from industry labels alone", () => {
+    const profile = {
+      fullName: "Role Test",
+      headline: "",
+      location: "Bengaluru",
+      summary: "",
+      skills: [],
+      technicalInterests: [],
+      preferredRoles: ["Full-Stack Engineer", "Founding Engineer"],
+      preferredLocations: ["Bengaluru"],
+      experiences: [],
+      projects: [],
+    };
+
+    const nonTechnicalFounder = {
+      id: "f-ops",
+      name: "Ops Founder",
+      designation: "Co-Founder & CEO",
+      bio: "Operations and compliance leader.",
+    };
+
+    const startups = [
+      {
+        id: "s-saas",
+        name: "ComplianceCo",
+        description: "Compliance automation for growing teams.",
+        industry: "SaaS",
+        headquarters: "Bengaluru, India",
+        stage: "Seed",
+        technologies: ["Compliance"],
+        domainTags: ["Compliance"],
+      },
+      {
+        id: "s-ai",
+        name: "ResearchLab",
+        description: "Foundation model research lab.",
+        industry: "AI & ML",
+        headquarters: "Bengaluru, India",
+        stage: "Seed",
+        technologies: ["PyTorch"],
+        domainTags: ["Research"],
+      },
+      {
+        id: "s-automation",
+        name: "WorkflowCo",
+        description: "Workflow automation for finance teams.",
+        industry: "Automation",
+        headquarters: "Bengaluru, India",
+        stage: "Seed",
+        technologies: ["Workflow"],
+        domainTags: ["Finance"],
+      },
+    ];
+
+    for (const startup of startups) {
+      const result = calculateFounderMatch(profile, startup, nonTechnicalFounder);
+      expect(result.roleScore).toBeLessThanOrEqual(30);
+    }
+  });
+
+  it("keeps engineering role relevance when the founder or startup shows engineering evidence", () => {
+    const profile = {
+      fullName: "Role Test",
+      headline: "",
+      location: "Bengaluru",
+      summary: "",
+      skills: [],
+      technicalInterests: [],
+      preferredRoles: ["Full-Stack Engineer"],
+      preferredLocations: ["Bengaluru"],
+      experiences: [],
+      projects: [],
+    };
+
+    const saasStartup = {
+      id: "s-saas",
+      name: "ComplianceCo",
+      description: "Compliance automation for growing teams.",
+      industry: "SaaS",
+      headquarters: "Bengaluru, India",
+      stage: "Seed",
+      technologies: ["Compliance"],
+      domainTags: ["Compliance"],
+    };
+
+    const nonTechnicalFounder = {
+      id: "f-ops",
+      name: "Ops Founder",
+      designation: "Co-Founder & CEO",
+      bio: "Operations and compliance leader.",
+    };
+
+    const technicalFounderResult = calculateFounderMatch(profile, saasStartup, {
+      id: "f-cto",
+      name: "Technical Founder",
+      designation: "Co-Founder & CTO",
+      bio: "Leads platform engineering.",
+    });
+    expect(technicalFounderResult.roleScore).toBeGreaterThanOrEqual(80);
+
+    const devToolsStartup = {
+      ...saasStartup,
+      id: "s-devtools",
+      name: "DevPlatform",
+      description: "API platform for developer teams.",
+      industry: "Developer Tools",
+      technologies: ["TypeScript", "API"],
+      domainTags: ["Developer Tools"],
+    };
+    const devToolsResult = calculateFounderMatch(profile, devToolsStartup, nonTechnicalFounder);
+    expect(devToolsResult.roleScore).toBeGreaterThanOrEqual(80);
+
+    const engineeringSaaS = {
+      ...saasStartup,
+      id: "s-eng-saas",
+      name: "InfraSaaS",
+      description: "Open-source backend infrastructure for engineering teams.",
+    };
+    const engineeringSaaSResult = calculateFounderMatch(
+      profile,
+      engineeringSaaS,
+      nonTechnicalFounder
+    );
+    expect(engineeringSaaSResult.roleScore).toBeGreaterThanOrEqual(80);
+  });
+
   it("handles missing founder or startup fields gracefully without NaN", () => {
     const emptyProfile = {
       fullName: "Sparse User",
